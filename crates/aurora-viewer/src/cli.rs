@@ -256,11 +256,27 @@ pub fn with_desktop_id(attrs: winit::window::WindowAttributes) -> winit::window:
     attrs
 }
 
+/// The product name the user sees ("Aurora Interpreta", a fork of Aurora
+/// Viewer). Applied on the window title in one place, so the catalogues keep
+/// the upstream text and merge cleanly; the network identity is untouched.
+pub const PRODUCT_NAME: &str = "Aurora Interpreta";
+
+/// A catalogue text that starts with the upstream name, under the product name.
+fn branded(text: String) -> String {
+    for upstream in ["Aurora Viewer", "Auroraビューア"] {
+        if let Some(rest) = text.strip_prefix(upstream) {
+            return format!("{PRODUCT_NAME}{rest}");
+        }
+    }
+    text
+}
+
 fn title_with(title: Option<&str>, profile_dir: &str, version: &str) -> String {
     let base = match title {
         Some(t) => aurora_i18n::tr!("cli-aurora-viewer-2", version = version.to_string(), t = t.to_string()),
         None => aurora_i18n::tr!("cli-aurora-viewer", version = version.to_string()),
     };
+    let base = branded(base);
     match profile_label(profile_dir) {
         Some(p) => format!("{base} ({p})"),
         None => base,
@@ -336,8 +352,9 @@ mod tests {
         // the catalogue's own words: a language may join the name, the
         // version and the title another way than " - " (Japanese does), and
         // translate "Debug"
-        let named = |version: &str, title: &str| aurora_i18n::tr!("cli-aurora-viewer-2", version = version, t = title);
-        let plain = |version: &str| aurora_i18n::tr!("cli-aurora-viewer", version = version);
+        let named = |version: &str, title: &str| branded(aurora_i18n::tr!("cli-aurora-viewer-2", version = version, t = title));
+        let plain = |version: &str| branded(aurora_i18n::tr!("cli-aurora-viewer", version = version));
+        assert!(plain("0.2.0").starts_with(PRODUCT_NAME));
         assert_eq!(
             title_with(Some("Test ombres"), "debug", "0.2.0"),
             format!("{} (Dev)", named("0.2.0", "Test ombres"))

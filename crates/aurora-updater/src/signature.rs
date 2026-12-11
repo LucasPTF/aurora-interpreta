@@ -31,8 +31,9 @@ pub type Key = [u8; 32];
 /// (docs/UPDATES.md, "Changing the key").
 pub const RELEASE_KEYS: &[&str] = &[
     // release-keys-begin
-    // UPDATE_SIGNING_KEY_NEXT, 2026-11-23
-    "4eaa4034d0643e00a0d9daeddfb6f1b6f683a509a03c526c3673e71ee5c0034d",
+    // Aurora Interpreta update key, 2026-12-11 (private half kept offline by
+    // the maintainer; the official Aurora Viewer release key is NOT trusted)
+    "4d28655b2b6e559be352a1517947b08d93543e30cee4c8b0d24e166dd640c9bb",
     // release-keys-end
 ];
 

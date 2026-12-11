@@ -243,7 +243,7 @@ pub async fn install(
     let stage = Stage(stage);
     let folder = pack.folder();
     let url = source
-        .asset_url(&pack.tag(), &format!("{folder}.zip"))
+        .pack_url(&pack.tag(), &format!("{folder}.zip"))
         .map_err(|e| failure(Failure::Network, e))?;
     let client = source.client().map_err(|e| failure(Failure::Network, e))?;
     let archive = stage.0.join("download.zip");

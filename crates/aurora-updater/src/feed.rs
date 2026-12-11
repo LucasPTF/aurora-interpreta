@@ -9,9 +9,15 @@ use semver::Version;
 use serde::Deserialize;
 use std::time::Duration;
 
-pub const RELEASES: &str = "https://api.github.com/repos/Aurora-Viewer/Aurora-Viewer/releases?per_page=100";
-pub const RELEASE_PAGE: &str = "https://github.com/Aurora-Viewer/Aurora-Viewer/releases";
-const DOWNLOADS: &str = "https://github.com/Aurora-Viewer/Aurora-Viewer/releases/download";
+// Aurora Interpreta follows its own releases only (signed with its own key,
+// `signature::RELEASE_KEYS`), never the official Aurora Viewer ones.
+pub const RELEASES: &str = "https://api.github.com/repos/LucasPTF/aurora-interpreta/releases?per_page=100";
+pub const RELEASE_PAGE: &str = "https://github.com/LucasPTF/aurora-interpreta/releases";
+const DOWNLOADS: &str = "https://github.com/LucasPTF/aurora-interpreta/releases/download";
+/// The ffmpeg and media packs are not viewer updates: they stay on the
+/// official repository and are checked against the SHA-256 compiled into the
+/// viewer (`ffmpeg_pack::PACK`), not against a release key.
+const PACK_DOWNLOADS: &str = "https://github.com/Aurora-Viewer/Aurora-Viewer/releases/download";
 pub const POLICY: &str = "aurora-update-policy.json";
 pub const MAX_ARCHIVE: u64 = 2 * 1024 * 1024 * 1024;
 /// How long an installation below a new minimum may still sign in, when
@@ -37,10 +43,23 @@ pub const BETA: &str = "beta";
 
 impl Channel {
     /// Whether a release version belongs to this channel. Build metadata
-    /// never does: it marks a development build, not a release.
+    /// never does: it marks a development build, not a release. Aurora
+    /// Interpreta's own `-interpreta.N` releases belong to both channels.
     pub fn accepts(self, v: &Version) -> bool {
-        v.build.is_empty() && (v.pre.is_empty() || (self == Channel::Beta && is_beta(v)))
+        v.build.is_empty() && (v.pre.is_empty() || is_interpreta(v) || (self == Channel::Beta && is_beta(v)))
     }
+}
+
+/// The pre-release label of Aurora Interpreta's own releases
+/// (`v0.9.14-interpreta.1`).
+pub const INTERPRETA: &str = "interpreta";
+
+/// An Aurora Interpreta release: `-interpreta.<N>`, N a number.
+pub fn is_interpreta(v: &Version) -> bool {
+    let mut parts = v.pre.as_str().split('.');
+    parts.next() == Some(INTERPRETA)
+        && parts.next().is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && parts.next().is_none()
 }
 
 /// A Beta channel pre-release: `-beta`, `-beta.<…>`.
@@ -152,6 +171,16 @@ impl Source {
         }
     }
 
+    /// Address of a file of an ffmpeg or media pack release (not a viewer
+    /// update): the official repository, or the test feed.
+    pub fn pack_url(&self, tag: &str, name: &str) -> Result<String> {
+        if self.loopback {
+            self.asset_url(tag, name)
+        } else {
+            Ok(format!("{PACK_DOWNLOADS}/{tag}/{name}"))
+        }
+    }
+
     pub fn client(&self) -> Result<Client> {
         let source = self.clone();
         let loopback = self.loopback;
@@ -238,7 +267,9 @@ impl Source {
                 let v = version(&r.tag_name)?;
                 // GitHub's pre-release flag must agree with the version: a
                 // stable number marked pre-release (or the reverse) is skipped.
-                (r.tag_name.starts_with('v') && !r.draft && r.prerelease == !v.pre.is_empty() && channel.accepts(&v)).then_some((v, r))
+                // An Interpreta release may carry either flag.
+                let flag = r.prerelease == !v.pre.is_empty() || is_interpreta(&v);
+                (r.tag_name.starts_with('v') && !r.draft && flag && channel.accepts(&v)).then_some((v, r))
             })
             .filter(|(v, _)| super::is_newer(&v.to_string(), current))
             .collect();
@@ -471,6 +502,12 @@ mod tests {
             ("v0.7.6", true, true),
             ("v0.7.7-beta.20261025.1", false, true),
             ("v0.7.7-beta", false, true),
+            ("v0.9.14-interpreta.1", true, true),
+            ("v0.9.14-interpreta.12", true, true),
+            ("v0.9.14-interpreta", false, false),
+            ("v0.9.14-interpreta.x", false, false),
+            ("v0.9.14-interpreta.1.2", false, false),
+            ("v0.9.14-interpreta.1+3.gabcdef", false, false),
             ("v0.7.7-rc.1", false, false),
             ("v0.7.7-betafoo.1", false, false),
             ("v0.7.6+3.gabcdef", false, false),
@@ -483,6 +520,12 @@ mod tests {
         assert!(crate::is_newer("v0.7.7", "0.7.7-beta.20261025.9"));
         assert!(crate::is_newer("v0.7.7-beta.20261026.1", "0.7.7-beta.20261025.9"));
         assert!(crate::is_newer("v0.7.7-beta.20261025.10", "0.7.7-beta.20261025.9"));
+        // Interpreta releases follow each other, across patch numbers too
+        assert!(crate::is_newer("v0.9.14-interpreta.2", "0.9.14-interpreta.1"));
+        assert!(crate::is_newer("v0.9.14-interpreta.10", "0.9.14-interpreta.9"));
+        assert!(crate::is_newer("v0.9.15-interpreta.1", "0.9.14-interpreta.7"));
+        assert!(!crate::is_newer("v0.9.14-interpreta.1", "0.9.14-interpreta.1"));
+        assert!(!crate::is_newer("v0.9.14-interpreta.1", "0.9.14-interpreta.2"));
     }
 
     #[test]
@@ -503,9 +546,12 @@ mod tests {
         let production = Source::default();
         assert!(
             production
-                .validate_url("https://github.com/Aurora-Viewer/Aurora-Viewer/releases")
+                .validate_url("https://github.com/LucasPTF/aurora-interpreta/releases")
                 .is_ok()
         );
+        assert!(RELEASES.contains("LucasPTF/aurora-interpreta") && RELEASE_PAGE.contains("LucasPTF/aurora-interpreta"));
+        assert!(production.asset_url("v1.0.0", "a").expect("url").contains("LucasPTF/aurora-interpreta"));
+        assert!(production.pack_url("ffmpeg-1", "a").expect("url").contains("Aurora-Viewer/Aurora-Viewer"));
         for url in [
             "http://github.com/a",
             "https://example.org/a",

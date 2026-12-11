@@ -126,7 +126,13 @@ pub struct AboutUi {
 /// build between two tags has none).
 pub fn release_notes(version: &str) -> Option<String> {
     let published = !version.is_empty() && !version.contains('+') && version != "0.0.0";
-    published.then(|| format!("{}/releases/tag/v{version}", crate::links::GITHUB))
+    // Aurora Interpreta releases live in its own repository
+    let page = if version.contains("-interpreta.") {
+        aurora_updater::feed::RELEASE_PAGE.trim_end_matches("/releases").to_owned()
+    } else {
+        crate::links::GITHUB.to_owned()
+    };
+    published.then(|| format!("{page}/releases/tag/v{version}"))
 }
 
 /// The text "Copy to clipboard" gives: the version, its release page, then
@@ -275,7 +281,7 @@ fn hero(ui: &mut egui::Ui, p: &Palette, logo: Option<&egui::TextureHandle>) {
         }
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
-            ui.label(sheet::semibold(ui, "Aurora Viewer", 22.0, p.ink));
+            ui.label(sheet::semibold(ui, crate::cli::PRODUCT_NAME, 22.0, p.ink));
             ui.label(RichText::new(crate::ui::login::client_tagline()).size(12.0).color(p.violet_pale));
             ui.add(
                 egui::Label::new(
@@ -506,6 +512,10 @@ mod tests {
         assert_eq!(
             release_notes("0.7.0").as_deref(),
             Some("https://github.com/Aurora-Viewer/Aurora-Viewer/releases/tag/v0.7.0")
+        );
+        assert_eq!(
+            release_notes("0.9.14-interpreta.1").as_deref(),
+            Some("https://github.com/LucasPTF/aurora-interpreta/releases/tag/v0.9.14-interpreta.1")
         );
         assert_eq!(release_notes("0.7.0+3.gabcdef123"), None);
         assert_eq!(release_notes("0.0.0"), None);
