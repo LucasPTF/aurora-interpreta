@@ -14,7 +14,7 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 # the cloud noise file's zlib and checksum (clouds_noise.rs) and the Milky Way map's zlib (stars.rs), already built for aurora-assets
 flate2 = "1.1.10"
 egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
-egui-wgpu = "0.37.0"
+egui-wgpu = "0.38.0"
 glam = { version = "0.34.1", features = ["bytemuck"] }
 log = "0.4.34"
 parking_lot = "0.13.0"
