@@ -43,7 +43,7 @@ objc2-metal = { version = "0.3.2", default-features = false, features = ["std", 
 # OpenXR's Metal path (xr_metal.rs) loads the installed loader
 # (`AURORA_OPENXR_LOADER`): not validated yet, the built-in loader comes with
 # that.
-openxr = "0.22"
+openxr = "0.23"
 
 [target.'cfg(windows)'.dependencies]
 # CPU time of a thread, for the profile (thread_cpu.rs); with `dlss`, the
@@ -59,7 +59,7 @@ libc = "0.2.190"
 # the Khronos loader in instead (it needs CMake): the published Windows viewer
 # uses it, since Windows runtimes seldom install a loader where an app finds it.
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
-openxr = "0.22"
+openxr = "0.23"
 
 [features]
 xr-static-loader = ["openxr/static"]
