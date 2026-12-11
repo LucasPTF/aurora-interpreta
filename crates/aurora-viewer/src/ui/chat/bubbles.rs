@@ -366,6 +366,8 @@ pub(super) fn draw(ui: &mut egui::Ui, env: &mut LineEnv, line: &crate::world::Ch
                             mark,
                         );
                     }
+                    // Interpreta: the translation, under the line, once it has come
+                    crate::interpreta::show(ui, line, own, size, text_color);
                 }
                 super::previews::cards(ui, env, line, &text);
             });

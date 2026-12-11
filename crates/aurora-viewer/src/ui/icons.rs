@@ -136,6 +136,7 @@ const OUTLINE: &[(&str, &[u8])] = svg_list!(
     "indent-increase",
     "jacket",
     "label-off",
+    "language",
     "layers-intersect",
     "layers-subtract",
     "layers-union",

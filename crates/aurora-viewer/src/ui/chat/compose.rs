@@ -121,6 +121,8 @@ pub(super) fn show(
     quote: Option<String>,
     cap: f32,
 ) {
+    // starts Interpreta in the background, once, so it is ready when needed
+    crate::interpreta::warm_up();
     let conv_input = egui::Id::unique(("conv_input", st.selected));
     let kind = st.selected.map(|id| sidebar::kind(world, &id));
     let width = ui.available_width();
@@ -131,7 +133,52 @@ pub(super) fn show(
             // ---- who is typing
             let (line, _) = ui.allocate_exact_size(egui::vec2(width - 28.0, TYPING_H), egui::Sense::hover());
             let names = typing_names(world, st);
-            if let Some(text) = typing::text(&names) {
+            // translation of what is sent: "translating", or the preview in the box
+            let to_private = st.selected.filter(|_| kind == Some(sidebar::Kind::Private));
+            let preview_hint = to_private.and_then(|to| {
+                if crate::interpreta::is_busy(&to) {
+                    Some("Traduzindo…".to_owned())
+                } else {
+                    crate::interpreta::preview_original(&to).map(|o| {
+                        let o = o.replace(['\n', '\r'], " ");
+                        format!("Prévia da tradução · Enter envia · Esc volta ao original · {o}")
+                    })
+                }
+            });
+            if let Some(text) = preview_hint {
+                let mut job = egui::text::LayoutJob::single_section(text, egui::TextFormat::simple(egui::FontId::proportional(11.0), p.muted));
+                job.wrap = egui::text::TextWrapping::truncate_at_width((line.width() - 12.0).max(10.0));
+                let galley = ui.painter().layout_job(job);
+                crate::ui::widgets::paint_row_text(ui.painter(), galley, line.left() + 6.0, line.center().y, p.muted);
+            } else if let Some(err) = to_private
+                .filter(|to| crate::interpreta::out_lang(to).is_some())
+                .and_then(|_| crate::interpreta::last_error())
+            {
+                // Interpreta failed: say why, with a link to its window
+                let font = egui::FontId::proportional(11.0);
+                let err = err.replace(['\n', '\r'], " ");
+                let link = ui.painter().layout_no_wrap("Abrir".to_owned(), font.clone(), p.ink);
+                let mut job = egui::text::LayoutJob::single_section(
+                    format!("⚠ Interpreta: {err} · "),
+                    egui::TextFormat::simple(font, p.muted),
+                );
+                job.wrap = egui::text::TextWrapping::truncate_at_width((line.width() - 24.0 - link.size().x).max(10.0));
+                let galley = ui.painter().layout_job(job);
+                let x = line.left() + 6.0 + galley.size().x;
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(x, line.center().y - link.size().y * 0.5),
+                    link.size(),
+                );
+                let resp = ui.interact(rect, sidebar::control_id("interpreta-open-link"), egui::Sense::click());
+                crate::ui::widgets::paint_row_text(ui.painter(), galley, line.left() + 6.0, line.center().y, p.muted);
+                ui.painter().galley(rect.min, link, p.ink);
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    crate::interpreta::open_settings();
+                }
+            } else if let Some(text) = typing::text(&names) {
                 let t = ui.input(|i| i.time) as f32;
                 for k in 0..3 {
                     let phase = ((t * 1.2 - k as f32 * 0.17).rem_euclid(1.0) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
@@ -165,6 +212,20 @@ pub(super) fn show(
             if let Some(q) = quote {
                 draft = format!("{q}{draft}");
                 st.conv_focus_request = true;
+            }
+            if let Some(to) = to_private {
+                // the translation (or, failing that, the line typed) takes the
+                // box's place, and the keyboard stays in it
+                if let Some(arrived) = crate::interpreta::take_arrived(&to) {
+                    draft = arrived.text;
+                    st.conv_focus_request = true;
+                } else if crate::interpreta::preview_original(&to).is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    // Esc: the original comes back
+                    if let Some(original) = crate::interpreta::clear_preview(&to) {
+                        draft = original;
+                        st.conv_focus_request = true;
+                    }
+                }
             }
             let mut emoji_btn = None;
             let mut gif_btn = None;
@@ -204,6 +265,10 @@ pub(super) fn show(
                             let b = box_button(ui, p, "gif", aurora_i18n::tr!("ui-chat-gif"), st.gif_open);
                             gif_btn = Some(b.rect);
                             super::gif_picker::button(&b, p, st);
+                        }
+                        // translation of what is sent, in a private conversation
+                        if let Some(to) = to_private {
+                            translate_button(ui, p, to);
                         }
                         // narrow, only its icon. An IM has no attach button:
                         // inventory is given by dropping it on the
@@ -344,7 +409,11 @@ pub(super) fn show(
                 st.used_conversation(st.selected);
             }
             let mut sent = false;
-            let send = if send_clicked {
+            // while a line is being translated, Enter sends nothing
+            let busy = to_private.is_some_and(|to| crate::interpreta::is_busy(&to));
+            let send = if busy {
+                None
+            } else if send_clicked {
                 Some(SendKey::Normal)
             } else if !focusing && (resp.has_focus() || resp.lost_focus()) {
                 let keys = super::shortcuts::get(ui.ctx());
@@ -380,6 +449,11 @@ pub(super) fn show(
                 } else {
                     resp.request_focus();
                 }
+            }
+            // an emptied box is no preview any more (not on the frame it was sent:
+            // the send still needs the preview's original)
+            if !sent && draft.trim().is_empty() && let Some(to) = to_private {
+                crate::interpreta::clear_preview(&to);
             }
             st.typing_field = Some(typing::Field {
                 to: st
@@ -463,6 +537,51 @@ fn box_button(ui: &mut egui::Ui, p: &Palette, icon: &str, tip: &str, active: boo
         if active || resp.hovered() { p.ink } else { p.muted },
     );
     resp.on_hover_text(tip)
+}
+
+/// The translation of what is sent to `to` (Interpreta): a button lit while it
+/// is on, with the language's short code beside it, and a menu to turn it on or
+/// off and pick the language.
+fn translate_button(ui: &mut egui::Ui, p: &Palette, to: uuid::Uuid) {
+    let current = crate::interpreta::out_lang(&to);
+    let label_of = |code: &str| {
+        crate::interpreta::LANGUAGES
+            .iter()
+            .find(|(c, _)| *c == code)
+            .map_or_else(|| code.to_owned(), |(_, l)| (*l).to_owned())
+    };
+    let tip = match &current {
+        Some(c) => format!("Tradução desta conversa: {}", label_of(c)),
+        None => "Tradução desta conversa (desligada)".to_owned(),
+    };
+    let resp = box_button(ui, p, "language", &tip, current.is_some());
+    if let Some(c) = &current {
+        let galley = ui.painter().layout_no_wrap(
+            crate::interpreta::short_code(c).to_owned(),
+            egui::FontId::proportional(12.0),
+            egui::Color32::PLACEHOLDER,
+        );
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(galley.size().x, BUTTON), egui::Sense::hover());
+        ui.painter()
+            .galley(egui::pos2(rect.left(), rect.center().y - galley.size().y * 0.5), galley, p.ink);
+    }
+    let place = Some((egui::RectAlign::TOP_START, 6.0));
+    menu::dropdown_placed(&resp, p, egui::PopupCloseBehavior::CloseOnClick, place, |ui| {
+        let on = current.is_some();
+        if menu::check(ui, p, "language", "Traduzir esta conversa", on, true) {
+            crate::interpreta::set_out_lang(to, if on { None } else { Some("EN-US".to_owned()) });
+        }
+        menu::separator(ui, p);
+        for (code, label) in crate::interpreta::LANGUAGES {
+            if menu::check(ui, p, "language", label, current.as_deref() == Some(*code), true) {
+                crate::interpreta::set_out_lang(to, Some((*code).to_owned()));
+            }
+        }
+        menu::separator(ui, p);
+        if menu::item(ui, p, "language", "Configurações do Interpreta…") {
+            crate::interpreta::open_settings();
+        }
+    });
 }
 
 /// The volume of the nearby chat: its icon, its name when `named`, and a

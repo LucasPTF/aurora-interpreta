@@ -4063,6 +4063,8 @@ pub(crate) fn draw_line(ui: &mut egui::Ui, env: &mut LineEnv, line: &crate::worl
                         mark,
                     );
                 }
+                // Interpreta: the translation, under the line, once it has come
+                crate::interpreta::show(ui, line, false, size, color);
             }
             // Aurora also offers its previews in Lines (#976), extending
             // LLChatHistory::appendMessage (indra/newview/llchathistory.cpp).

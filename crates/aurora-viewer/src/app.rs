@@ -17545,6 +17545,20 @@ impl App {
                 self.ask_sysinfo(to, false);
                 continue;
             }
+            // with translation on, what is typed is translated into the box
+            // as a preview, not sent; the Enter on the preview sends it as is
+            if !self.world.is_group_session(&to) {
+                if crate::interpreta::wants_out(&to, &text) {
+                    if !crate::interpreta::finish_preview(&to, &text) {
+                        if !crate::interpreta::is_busy(&to) {
+                            crate::interpreta::queue_out(&self.egui_ctx, to, text);
+                        }
+                        continue;
+                    }
+                } else {
+                    crate::interpreta::clear_preview(&to);
+                }
+            }
             // the OOC close and ":" as "/me" in the conversations too
             // (FSFloaterIM::sendMsg)
             self.line_rewrite().apply(&mut text);

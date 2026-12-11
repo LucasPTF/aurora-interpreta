@@ -441,6 +441,8 @@ fn roomy_row(
                     );
                 }
             }
+            // Interpreta: the translation, under the line, once it has come
+            crate::interpreta::show(ui, line, false, chat_size(ui.ctx(), TEXT), body(env, line, super::shown_name(line, name)).1);
             super::previews::cards(ui, env, line, &text);
         });
     });
@@ -564,6 +566,8 @@ fn compact_row(
                     );
                 }
             });
+            // Interpreta: the translation, under the line, once it has come
+            crate::interpreta::show(ui, line, false, chat_size(ui.ctx(), TEXT), body(env, line, super::shown_name(line, name)).1);
             super::previews::cards(ui, env, line, &text);
         });
     });
