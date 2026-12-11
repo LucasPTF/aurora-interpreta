@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
+use aurora_net::ChatType;
+
 use crate::world::{ChatKind, ChatLine, Origin};
 
 /// How long to wait before asking again after the app did not answer
@@ -44,11 +46,51 @@ fn key(line: &ChatLine) -> u64 {
     h.finish()
 }
 
-/// Whether a line is one to translate: a resident's private message received
-/// during this session, in a conversation where the user turned translation
-/// on (nothing is translated by default).
+/// The key of the nearby chat in the conversations file: it has no
+/// conversation id of its own, so the nil UUID stands for it (no IM or group
+/// session ever has it).
+pub const NEARBY: Uuid = Uuid::nil();
+
+/// Whether a line is one to translate, received during this session, in a
+/// conversation where the user turned translation on (nothing is translated
+/// by default): a resident's private message (the switch of its conversation,
+/// which is the line's source), or what another avatar says, whispers or
+/// shouts in the nearby chat (the nearby switch: there the source is the
+/// speaker). Objects, system lines and our own lines never are.
 fn wanted(line: &ChatLine, own: bool) -> bool {
-    !own && line.origin == Origin::Live && line.kind == ChatKind::Im && !line.text.trim().is_empty() && out_lang(&line.source).is_some()
+    if own || line.origin != Origin::Live || line.text.trim().is_empty() {
+        return false;
+    }
+    match line.kind {
+        ChatKind::Im => out_lang(&line.source).is_some(),
+        ChatKind::Local(ChatType::Normal | ChatType::Whisper | ChatType::Shout) => out_lang(&NEARBY).is_some(),
+        _ => false,
+    }
+}
+
+/// How many translations of nearby lines may be running at once; a busy place
+/// says many lines, and each one holds a thread and a request to the app.
+const NEARBY_MAX: usize = 4;
+
+/// The nearby translations running now.
+static NEARBY_RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Gives back its place when the translation ends, however it ends.
+struct NearbySlot;
+
+impl Drop for NearbySlot {
+    fn drop(&mut self) {
+        NEARBY_RUNNING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+/// Takes a place among the running nearby translations, if one is free.
+fn take_nearby_slot() -> Option<NearbySlot> {
+    use std::sync::atomic::Ordering;
+    NEARBY_RUNNING
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < NEARBY_MAX).then_some(n + 1))
+        .ok()
+        .map(|_| NearbySlot)
 }
 
 /// The translation to show under the line, once it has come. Asks for it the
@@ -65,6 +107,19 @@ pub fn translation(ctx: &egui::Context, line: &ChatLine, own: bool) -> Option<St
         Some(State::Failed(at)) if at.elapsed() < RETRY => return None,
         _ => {}
     }
+    // nearby lines wait for a free place: the line stays unasked and is
+    // drawn again shortly, so the queue is the lines on screen
+    let slot = if line.kind == ChatKind::Im {
+        None
+    } else {
+        match take_nearby_slot() {
+            Some(s) => Some(s),
+            None => {
+                ctx.request_repaint_after(Duration::from_millis(400));
+                return None;
+            }
+        }
+    };
     map.insert(k, State::Pending);
     drop(map);
     let text = line.text.clone();
@@ -72,6 +127,7 @@ pub fn translation(ctx: &egui::Context, line: &ChatLine, own: bool) -> Option<St
     std::thread::Builder::new()
         .name("interpreta".into())
         .spawn(move || {
+            let _slot = slot;
             let state = match ask(&text, "in", None) {
                 Ok((Some(t), _)) => State::Done(t),
                 Ok((None, _)) => State::Skip,

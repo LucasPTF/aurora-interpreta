@@ -134,7 +134,12 @@ pub(super) fn show(
             let (line, _) = ui.allocate_exact_size(egui::vec2(width - 28.0, TYPING_H), egui::Sense::hover());
             let names = typing_names(world, st);
             // translation of what is sent: "translating", or the preview in the box
-            let to_private = st.selected.filter(|_| kind == Some(sidebar::Kind::Private));
+            // (the nearby chat has its own, under a fixed key)
+            let to_private = match st.selected {
+                None => Some(crate::interpreta::NEARBY),
+                Some(id) if kind == Some(sidebar::Kind::Private) => Some(id),
+                Some(_) => None,
+            };
             let preview_hint = to_private.and_then(|to| {
                 if crate::interpreta::is_busy(&to) {
                     Some("Traduzindo…".to_owned())
@@ -426,6 +431,9 @@ pub(super) fn show(
                 if send == SendKey::Ooc {
                     text = ooc(&text);
                 }
+                // nearby chat with translation on: the line goes to Interpreta and
+                // is not said; the box keeps it until the preview takes its place
+                let mut translating = false;
                 if !text.is_empty() {
                     sent = true;
                     st.input_history.entry(st.selected).or_default().record(conv_input, &draft);
@@ -433,18 +441,44 @@ pub(super) fn show(
                         None => {
                             let (channel, message) = super::channel::resolve(&text, st.selector_channel());
                             let volume = st.volume.chat_type();
-                            actions.push(ConvAction::Local(OutgoingChat {
-                                message,
-                                channel,
-                                chat_type: send.chat_type(volume),
-                            }));
+                            // The Enter on the preview says it as is, at the volume
+                            // chosen then. Channels (scripts), "/" commands and ":"
+                            // emotes go as typed.
+                            let nearby = crate::interpreta::NEARBY;
+                            let emote = st.colon_emote && message.trim_start().starts_with(':');
+                            if channel == 0 && !emote && crate::interpreta::wants_out(&nearby, &message) {
+                                if !crate::interpreta::finish_preview(&nearby, &message) {
+                                    if !crate::interpreta::is_busy(&nearby) {
+                                        crate::interpreta::queue_out(ui.ctx(), nearby, message.clone());
+                                    }
+                                    translating = true;
+                                }
+                            } else {
+                                crate::interpreta::clear_preview(&nearby);
+                            }
+                            if !translating {
+                                actions.push(ConvAction::Local(OutgoingChat {
+                                    message,
+                                    channel,
+                                    chat_type: send.chat_type(volume),
+                                }));
+                            }
                         }
                         Some(to) => actions.push(ConvAction::Im { to, text }),
                     }
-                    st.used_conversation(st.selected);
+                    if !translating {
+                        st.used_conversation(st.selected);
+                    }
                 }
-                draft.clear();
-                if returns_to_world(local, st.enter_toggles_in(local), st.keep_focus, sent, send_clicked) {
+                if translating {
+                    sent = false;
+                    resp.request_focus();
+                } else {
+                    draft.clear();
+                }
+                if translating {
+                    // keeps the keyboard
+                } else if returns_to_world(local, st.enter_toggles_in(local), st.keep_focus, sent, send_clicked) {
                     resp.surrender_focus();
                 } else {
                     resp.request_focus();
