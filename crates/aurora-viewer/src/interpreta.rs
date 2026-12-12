@@ -492,11 +492,25 @@ pub fn clear_preview(to: &Uuid) -> Option<String> {
 pub fn finish_preview(to: &Uuid, sent: &str) -> bool {
     match clear_preview(to) {
         Some(original) => {
-            remember_original(sent, &original);
+            // a preview equal to its original has nothing to show under the line
+            if !same_text(sent, &original) {
+                remember_original(sent, &original);
+            }
             true
         }
         None => false,
     }
+}
+
+/// Whether two texts are the same for translation purposes (trim, case ignored).
+fn same_text(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// Whether `text` has at least one letter; punctuation, digits, emoji, symbols
+/// and spaces alone have nothing to translate.
+fn has_letters(text: &str) -> bool {
+    text.chars().any(char::is_alphabetic)
 }
 
 /// How many sent translations keep their original (oldest dropped first).
@@ -530,7 +544,28 @@ fn remember_original(translated: &str, original: &str) {
 /// command. The app need not be running: the worker starts it and waits.
 pub fn wants_out(to: &Uuid, text: &str) -> bool {
     let t = text.trim();
-    out_lang(to).is_some() && !t.is_empty() && !t.starts_with('/')
+    out_lang(to).is_some() && !t.is_empty() && !t.starts_with('/') && has_letters(t)
+}
+
+#[cfg(test)]
+mod out_tests {
+    use super::*;
+
+    #[test]
+    fn has_letters_ignores_symbol_only_lines() {
+        for s in ["?", "...", ":)", "😂😂", "👍", "123", "<3", "  ", "!!"] {
+            assert!(!has_letters(s), "{s}");
+        }
+        for s in ["ok?", "kkkk", "é", "a1"] {
+            assert!(has_letters(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn same_text_trims_and_ignores_case() {
+        assert!(same_text(" Hello ", "hello"));
+        assert!(!same_text("hello", "hell"));
+    }
 }
 
 /// Translates what the user typed for `to` on a thread of its own. The line is
@@ -549,11 +584,15 @@ pub fn queue_out(ctx: &egui::Context, to: Uuid, text: String) {
     match tx {
         Some(tx) => {
             if let Err(std::sync::mpsc::SendError((ctx, to, text, _))) = tx.send((ctx.clone(), to, text, lang)) {
+                set_error("não foi possível iniciar a tradução".to_owned());
                 deliver(&ctx, to, text.clone(), text, false);
             }
         }
-        // no worker could be started: the original comes back
-        None => deliver(ctx, to, text.clone(), text, false),
+        // no worker could be started: the original comes back, with a warning
+        None => {
+            set_error("não foi possível iniciar a tradução".to_owned());
+            deliver(ctx, to, text.clone(), text, false);
+        }
     }
 }
 
@@ -582,8 +621,12 @@ fn out_worker() -> &'static Mutex<Option<std::sync::mpsc::Sender<OutJob>>> {
         let started = std::thread::Builder::new().name("interpreta-out".into()).spawn(move || {
             for (ctx, to, text, lang) in rx {
                 match ask(&text, "out", Some(&lang)) {
-                    Ok((Some(t), _)) if !t.trim().is_empty() => deliver(&ctx, to, t, text, true),
-                    _ => deliver(&ctx, to, text.clone(), text, false),
+                    Ok((Some(t), _)) if !t.trim().is_empty() && !same_text(&t, &text) => deliver(&ctx, to, t, text, true),
+                    // nothing to translate (skipped, empty or identical): the
+                    // line itself is the preview, so the next Enter sends it
+                    Ok(_) => deliver(&ctx, to, text.clone(), text, true),
+                    // the app failed: the original comes back, with the warning
+                    Err(_) => deliver(&ctx, to, text.clone(), text, false),
                 }
             }
         });
